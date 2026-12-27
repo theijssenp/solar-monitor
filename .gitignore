@@ -1,0 +1,14 @@
+# runtime data + secrets: NOOIT committen
+config.json
+state.json
+soc.json
+history/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+.venv/
+config.json
+state.json
+soc.json
