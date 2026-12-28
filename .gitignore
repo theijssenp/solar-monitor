@@ -1,0 +1,12 @@
+# Persoonlijke login en lokale runtime-data — nooit committen
+config.json
+state.json
+soc.json
+history/
+data/
+*.env
+!sample.env
+
+# Python
+__pycache__/
+*.pyc
