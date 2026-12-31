@@ -784,6 +784,24 @@ def battery_bar(fields):
             f'</div><div class="cap"></div></div></div>')
 
 
+PV_MAX_W = 5000  # volle schaal van de PV-balk
+
+
+def pv_bar(fields):
+    """Blauwe balk met het huidige PV-vermogen, 0 tot PV_MAX_W."""
+    kw = (fields.get("generationPower") or {}).get("value")
+    if kw is None:
+        return ""
+    watt = max(0, round(float(kw) * 1000))
+    pct = min(100.0, watt / PV_MAX_W * 100)
+    return (f'<div class="bat"><div class="top"><span class="k">PV nu · schaal tot {PV_MAX_W} W</span>'
+            f'<span class="pct" style="color:#3b82f6">{watt} W</span></div>'
+            f'<div class="body"><div class="shell" role="meter" aria-label="PV-vermogen" '
+            f'aria-valuemin="0" aria-valuemax="{PV_MAX_W}" aria-valuenow="{min(watt, PV_MAX_W)}">'
+            f'<div class="fill" style="width:{pct:g}%;background:#3b82f6"></div>'
+            f'</div></div></div>')
+
+
 def dashboard():
     st = read_state()
     fields = st.get("fields", {})
@@ -884,6 +902,7 @@ def dashboard():
 <div class="sub">Meting: {when} · opgehaald: {fetched} UTC</div></div></header>
 {banner}
 {battery_bar(fields)}
+{pv_bar(fields)}
 <div class="grid">{''.join(cards)}</div>
 <h2>Grafiek</h2>
 <div class="ctl">
