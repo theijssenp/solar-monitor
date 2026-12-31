@@ -6,7 +6,7 @@ Twee threads:
   pusher  — elke `push_interval` s tot 500 openstaande samples, ondertekend,
             als CASCADE-envelope naar https://solar.hodc.nl/ingest
 
-    python3 daemon.py             # 24/7 (cron @reboot)
+    python3 daemon.py             # 24/7 (solar-pi.service)
     python3 daemon.py --once      # lees + push één keer, print wat er gebeurt
     python3 daemon.py --no-push   # alleen lezen (testen zonder herm)
 """

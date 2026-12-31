@@ -1,0 +1,20 @@
+# User-service op de Pi; deploy-pi.sh installeert hem in ~/.config/systemd/user/.
+# Vereist linger (loginctl enable-linger), anders start hij pas na inloggen.
+[Unit]
+Description=Solar-monitor: accu/omvormer uitlezen en pushen naar solar.hodc.nl
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/solar-pi
+# Na een koude start eerst op de juiste tijd wachten (max 60 s), anders krijgen
+# de eerste metingen een verkeerd tijdstip.
+ExecStartPre=-/usr/bin/timeout 60 /bin/sh -c 'until [ -e /run/systemd/timesync/synchronized ]; do sleep 1; done'
+ExecStart=/usr/bin/python3 %h/solar-pi/daemon.py
+Restart=always
+RestartSec=10
+StandardOutput=append:%h/solar-pi/var/daemon.log
+StandardError=inherit
+
+[Install]
+WantedBy=default.target
