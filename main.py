@@ -878,7 +878,7 @@ CSS = """
  .card{background:#1e293b;border-radius:12px;padding:14px}
  .card.hl{background:#164e63}
  .k{color:#94a3b8;font-size:13px} .v{font-size:24px;font-weight:600;margin-top:6px}
- .ico{margin-right:6px;font-size:15px}
+ .ico{margin-right:6px;font-size:15px} .diesel{filter:saturate(.4) brightness(1.1)}
  .u{font-size:14px;color:#94a3b8;font-weight:400}
  .warn{background:#7f1d1d;color:#fecaca;padding:10px 20px;font-size:14px}
  footer{color:#64748b;font-size:12px;padding:0 20px 24px}
@@ -993,8 +993,9 @@ def grid_bar(fields):
     if w is None:
         return ""
     return bar("Van het net", f"Binnen via net/aggregaat · schaal tot {GRID_MAX_W} W", f"{w} W",
-               w / GRID_MAX_W * 100, usage_color(w, 2500, 4200),
-               (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100), icon="\U0001f50c")
+               w / GRID_MAX_W * 100, RED,
+               (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100),
+               icon="\U0001f6e2\ufe0f")
 
 
 def day_bar(name, kwh, col, icon=""):
