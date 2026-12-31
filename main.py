@@ -997,12 +997,12 @@ def grid_bar(fields):
                (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100), icon="\U0001f50c")
 
 
-def day_bar(name, kwh, col):
+def day_bar(name, kwh, col, icon=""):
     """Dagtotaal in kWh."""
     if kwh is None:
         return ""
     return bar(name, f"{name} · schaal tot {DAY_MAX_KWH} kWh", f"{kwh:.1f} kWh",
-               kwh / DAY_MAX_KWH * 100, col)
+               kwh / DAY_MAX_KWH * 100, col, icon=icon)
 
 
 def pack_cards(st):
@@ -1063,8 +1063,8 @@ def dashboard():
     pv_day = counter_day_total(today, "pvGeneratedEnergyOfDay")
     if pv_day is None:
         pv_day = fields.get("pvGeneratedEnergyOfDay", {}).get("value")
-    day_bars = (day_bar("PV vandaag", pv_day, BLUE)
-                + day_bar("Verbruik vandaag (geschat)", en.get("outputActivePower"), ORANGE))
+    day_bars = (day_bar("PV vandaag", pv_day, BLUE, icon="\u2600\ufe0f")
+                + day_bar("Verbruik vandaag (geschat)", en.get("outputActivePower"), ORANGE, icon="\U0001f50c"))
     if "mainsPower" in en and en["mainsPower"] > 0.05:
         cards.append(f'<div class="card hl"><div class="k">Van net vandaag (geschat)</div>'
                      f'<div class="v">{en["mainsPower"]:.1f} <span class="u">kWh</span></div></div>')
