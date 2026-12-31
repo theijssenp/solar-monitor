@@ -891,7 +891,8 @@ def pack_cards(st):
         if alarm is not None:
             row("Status", "Afwijkend" if alarm else "Normaal", RED if alarm else GREEN)
         cards.append('<div class="pack">'
-                     + bar(f"Accu {n}", f"Accu {n}", f"{soc:g}%", soc, battery_color(soc),
+                     + bar(f"Accu {n}", f"Accu {n} · nog {soc / 100 * PACK_KWH:.1f} van {PACK_KWH:g} kWh",
+                           f"{soc:g}%", soc, battery_color(soc),
                            (30, 60), cap=True)
                      + "".join(rows) + '</div>')
     return f'<h2>Accu\'s apart</h2><div class="packs">{"".join(cards)}</div>'
