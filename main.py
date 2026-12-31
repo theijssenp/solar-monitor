@@ -29,6 +29,14 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
+# Lokale Pi-ingest (HMAC + CASCADE). Optioneel: zonder vendor/kyber_py of
+# cryptography blijft het dashboard werken en staan /enroll en /ingest uit.
+try:
+    import ingest
+except Exception as _ingest_err:  # noqa: BLE001
+    ingest = None
+    print(f"[solar] ingest uit: {_ingest_err}", file=sys.stderr)
+
 # --- Portal identity (publiek; uit de webportal). SECRET alleen via omgeving. ----
 APP_ID = os.environ.get("SOT_APP_ID", "rBrTRfAPXz")
 APP_SECRET = os.environ.get("SOT_APP_SECRET", "").encode("ascii")  # NOOIT in de code
@@ -67,15 +75,20 @@ KNOWN = [
     ("outputActivePower", "Belasting"),
     ("outputLoadPercent", "Belasting %"),
     ("mainsPower", "Netvermogen"),
-    ("batteryCapacity", "Accu % (omvormer)"),
     ("socEstimate", "Accu % (geschat)"),
-    ("batteryVoltage", "Accuspanning"),
     ("acInputVoltage", "Netspanning"),
     ("outputVoltage", "Uitgangsspanning"),
     ("inverterTemperature", "Temp. omvormer"),
     ("pvGeneratedEnergyOfDay", "PV vandaag"),
     ("pvVoltage", "PV1-spanning"),
     ("pv2Power", "PV2-vermogen"),
+    # Accu-BMS (Pylontech console, lokaal op de Pi gelezen)
+    ("bmsSoc", "Accu % (BMS)"),
+    ("bmsVoltage", "Accuspanning (BMS)"),
+    ("bmsCurrent", "Accustroom (BMS)"),
+    ("bmsTempMax", "Accu temp. max (BMS)"),
+    ("bmsCellVMin", "Accu cel min (BMS)"),
+    ("bmsCellVMax", "Accu cel max (BMS)"),
 ]
 
 # Fields written to the daily history CSV, with friendly names for charts.
@@ -97,6 +110,17 @@ LOG_KEYS = [
     ("inverterTemperature", "Temp. omvormer (°C)"),
     ("busVoltage", "Busspanning (V)"),
     ("pvGeneratedEnergyOfDay", "PV vandaag (kWh)"),
+    # Accu-BMS, lokaal op de Pi gelezen (Pylontech console)
+    ("bmsSoc", "Accu BMS (%)"),
+    ("bmsSoh", "Accu SOH (%)"),
+    ("bmsVoltage", "Accusp. BMS (V)"),
+    ("bmsCurrent", "Accustroom BMS (A)"),
+    ("bmsPower", "Accuvermogen BMS (kW)"),
+    ("bmsTempMax", "Accu temp max (C)"),
+    ("bmsTempMin", "Accu temp min (C)"),
+    ("bmsCellVMin", "Cel min (V)"),
+    ("bmsCellVMax", "Cel max (V)"),
+    ("bmsPacks", "Accu packs"),
 ]
 LOG_KEY_NAMES = dict(LOG_KEYS)
 # Power keys (kW) that can be integrated into energy (kWh).
@@ -378,6 +402,141 @@ def append_history(st):
         w.writerow(row)
 
 
+HIST_LOCK = threading.Lock()   # cloud-poller en ingest schrijven dezelfde dag-CSV
+LOCAL_FRESH_SECONDS = 600      # lokale push is leidend zolang hij < 10 min oud is
+
+
+def ingest_samples(samples):
+    """Voeg lokaal gepushte samples toe aan de dag-CSV's; epoch is de sleutel.
+
+    Anders dan append_history (die alleen de laatste regel vergelijkt) dedupe't
+    dit tegen de HELE dag, want backfill komt out-of-order binnen. Rijen worden
+    op epoch gesorteerd weggeschreven en alleen keys uit LOG_KEYS worden
+    bewaard: een nieuwere Pi-versie kan het kolomschema niet oprekken.
+    Geeft (accepted, skipped).
+    """
+    now = time.time()
+    per_day = {}
+    skipped = 0
+    for s in samples:
+        if not isinstance(s, dict):
+            skipped += 1
+            continue
+        dt = _parse_cloud_time(s.get("time"))
+        if dt is None:
+            skipped += 1
+            continue
+        epoch = int(dt.timestamp())
+        if epoch > now + 300:          # toekomst: klok van de Pi staat fout
+            skipped += 1
+            continue
+        vals = {}
+        for k, v in (s.get("fields") or {}).items():
+            if k not in LOG_KEY_NAMES:
+                continue
+            raw = v.get("value") if isinstance(v, dict) else v
+            try:
+                vals[k] = float(raw)
+            except (TypeError, ValueError):
+                continue
+        if not vals:
+            skipped += 1
+            continue
+        per_day.setdefault(dt.astimezone(TZ).strftime("%Y-%m-%d"), {})[epoch] = vals
+
+    accepted = 0
+    with HIST_LOCK:
+        os.makedirs(HIST_DIR, exist_ok=True)
+        for day, new in per_day.items():
+            path = hist_path(day)
+            head, rows = [], {}
+            if os.path.exists(path):
+                with open(path, newline="") as f:
+                    r = list(csv.reader(f))
+                if r:
+                    head = r[0]
+                    for row in r[1:]:
+                        try:
+                            rows[int(row[1])] = row
+                        except (ValueError, IndexError):
+                            continue
+            if not head:
+                head = [k for k, _ in LOG_KEYS]
+            for vals in new.values():
+                for k in vals:
+                    if k not in head:
+                        head.append(k)
+            idx = {k: i for i, k in enumerate(head)}
+            for epoch, vals in new.items():
+                if epoch in rows:
+                    skipped += 1
+                    continue
+                row = [""] * len(head)
+                row[0] = datetime.fromtimestamp(epoch, TZ).strftime("%H:%M:%S")
+                row[1] = str(epoch)
+                for k, v in vals.items():
+                    row[idx[k]] = f"{v:g}"
+                rows[epoch] = row
+                accepted += 1
+            tmp = path + ".tmp"
+            with open(tmp, "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(head)
+                for epoch in sorted(rows):
+                    old = rows[epoch]
+                    w.writerow(old + [""] * (len(head) - len(old)))
+            os.replace(tmp, path)
+    return accepted, skipped
+
+
+def apply_local_state(samples):
+    """Werk state.json bij met de nieuwste lokale sample (bron: lokaal).
+
+    `last_push` is meteen de dead-man's-switch: geen push in 15 min = Pi, kabel
+    of wifi stuk. `local_keys` onthoudt welke velden lokaal zijn, zodat de
+    cloud-poller ze niet overschrijft zolang de push vers is.
+    """
+    samples_ok = []
+    for s in samples:
+        if not isinstance(s, dict):
+            continue
+        dt = _parse_cloud_time(s.get("time"))
+        if dt is not None:
+            samples_ok.append((int(dt.timestamp()), s))
+    if not samples_ok:
+        return None
+    samples_ok.sort(key=lambda x: x[0])
+    st = read_state()
+    fields = dict(st.get("fields") or {})
+    local_keys = set()
+    for epoch, s in samples_ok:
+        for k, v in (s.get("fields") or {}).items():
+            if k not in LOG_KEY_NAMES or not isinstance(v, dict):
+                continue
+            try:
+                val = float(v.get("value"))
+            except (TypeError, ValueError):
+                continue
+            fields[k] = {"value": val, "unit": v.get("unit", ""),
+                         "name": v.get("name") or LOG_KEY_NAMES.get(k, k)}
+            local_keys.add(k)
+        best_epoch = epoch
+    st["fields"] = fields
+    # Een echte BMS-SOC verdringt de schatting (zie poller()).
+    if any((fields.get(k) or {}).get("value") is not None
+           for k in ("bmsSoc", "batteryCapacity")):
+        fields.pop("socEstimate", None)
+    st["local_keys"] = sorted(local_keys)
+    st["last_push"] = best_epoch
+    st["last_push_at"] = datetime.now(timezone.utc).isoformat()
+    # "local" alleen als er echt niets van de cloud bij zit; meestal vult de
+    # cloud-poller de omvormervelden aan en is het local+cloud.
+    other = [k for k in fields if k not in local_keys]
+    st["source"] = "local+cloud" if other else "local"
+    write_state(st)
+    return best_epoch
+
+
 def read_history(day):
     """Return (rows, colindex) for a day, rows as lists of strings."""
     path = hist_path(day)
@@ -479,6 +638,43 @@ def cmd_once():
     print(json.dumps(st, indent=2, ensure_ascii=False))
 
 
+# --------------------------------------------------------- koppelen (device) ---
+def _need_ingest():
+    if ingest is None:
+        raise SystemExit("ingest-module niet geladen (vendor/kyber_py + cryptography nodig)")
+
+
+def cmd_enroll():
+    """Eenmalige koppelcode + fingerprint van de server-sleutel."""
+    _need_ingest()
+    code = ingest.create_code()
+    ek, _dk = ingest.kem_keypair()
+    print(f"Koppelcode: {code}    (10 minuten geldig, eenmalig)")
+    print(f"Server fingerprint ({ingest.KEM_NAME}, SHA-256 van ek):")
+    print(f"  {ingest.fingerprint_pretty(ek)}")
+    print("Op de Pi:  solar-enroll <code>  — vergelijk de fingerprint die de Pi toont.")
+
+
+def cmd_devices():
+    _need_ingest()
+    ingest.print_devices()
+
+
+def cmd_revoke():
+    _need_ingest()
+    if len(sys.argv) < 3:
+        raise SystemExit("gebruik: main.py revoke <device_id>")
+    dev_id = sys.argv[2]
+    devs = ingest.load_devices()
+    rec = devs.get(dev_id)
+    if not rec:
+        raise SystemExit(f"onbekend device: {dev_id}")
+    rec["revoked"] = True
+    rec["revoked_at"] = datetime.now(timezone.utc).isoformat()
+    ingest.save_devices(devs)
+    print(f"Ingetrokken: {dev_id}. Opnieuw koppelen kan met een verse code.")
+
+
 # ------------------------------------------------------------------- serve ----
 def poller():
     while True:
@@ -494,6 +690,24 @@ def poller():
                     st.setdefault("fields", {})["socEstimate"] = {
                         "value": round(pct, 1), "unit": "%",
                         "name": "Accu % (geschat)"}
+            # Lokale push leidend zolang hij vers is; cloud vult de rest aan.
+            prev = read_state()
+            lp = prev.get("last_push")
+            if lp and time.time() - lp < LOCAL_FRESH_SECONDS:
+                lf = prev.get("fields") or {}
+                for k in prev.get("local_keys") or []:
+                    if k in lf:
+                        st.setdefault("fields", {})[k] = lf[k]
+                st["last_push"] = lp
+                st["local_keys"] = prev["local_keys"]
+                st["source"] = "local+cloud"
+            # Een échte BMS-SOC (of die van de omvormer) wint van de schatting:
+            # de integratie loopt na een herstart of gat tientallen procenten mis
+            # (70% BMS tegen 45% schatting), en dan is de schatting alleen ruis.
+            fl = st.get("fields") or {}
+            if any((fl.get(k) or {}).get("value") is not None
+                   for k in ("bmsSoc", "batteryCapacity")):
+                fl.pop("socEstimate", None)
             write_state(st)
             append_history(st)
         except Exception as e:
@@ -561,7 +775,8 @@ def dashboard():
         rate = (netc * SOC_CHARGE_EFF if netc > 0 else netc) / SOC_CAPACITY_AH * 100
         cards.append(f'<div class="card hl"><div class="k">Laadtempo</div>'
                      f'<div class="v">{rate:+.1f} <span class="u">%/uur</span></div></div>')
-        soc = fields.get("socEstimate", {}).get("value")
+        soc = (fields.get("bmsSoc") or fields.get("batteryCapacity")
+               or fields.get("socEstimate") or {}).get("value")
         if rate > 0.1 and soc is not None and soc < 99.5:
             hrs = (100 - soc) / rate
             h = int(hrs); mnt = int(round((hrs - h) * 60))
@@ -581,6 +796,9 @@ def dashboard():
                      f'<div class="v">{net:+g} <span class="u">A</span></div></div>')
     accents = {"generationPower": "#fbbf24", "outputActivePower": "#f87171",
                "outputLoadPercent": "#fb923c", "mainsPower": "#34d399"}
+    # Accu % en -spanning van de omvormer staan bewust niet in KNOWN: hij heeft
+    # geen verbinding met de BMS en gokt zijn SOC uit de spanning. Beide waarden
+    # blijven wel zichtbaar in de tabel "Alle waarden".
     for key, label in KNOWN:
         if key in fields:
             f = fields[key]
@@ -647,8 +865,7 @@ def dashboard():
 <h2>Accu</h2>
 <div class="legend">
  <label><input type="checkbox" id="cb_net" checked><i style="background:#38bdf8"></i>Accustroom (A · + laden / − ontladen)</label>
- <label><input type="checkbox" id="cb_socest" checked><i style="background:#f0abfc"></i>% geschat (rechts)</label>
- <label><input type="checkbox" id="cb_soc"><i style="background:#a78bfa"></i>% omvormer (rechts)</label>
+ <label><input type="checkbox" id="cb_bmssoc" checked><i style="background:#a78bfa"></i>Accu % (rechts)</label>
 </div>
 <canvas id="c2" width="1000" height="320"></canvas>
 <details><summary>Alle waarden ({len(fields)})</summary><table>{rows}</table></details>
@@ -661,9 +878,8 @@ const LINES=[
  {{id:'gen', cb:'cb_gen', name:'Aggregaat/net', col:'#34d399',axis:'l',keys:['mainsPower']}}
 ];
 const BLINES=[
- {{id:'net',   cb:'cb_net',   name:'Accustroom',col:'#38bdf8',axis:'l',keys:['batteryChargingCurrent','batteryDischargeCurrent']}},
- {{id:'socest',cb:'cb_socest',name:'% geschat', col:'#f0abfc',axis:'r',key:'socEstimate'}},
- {{id:'soc',   cb:'cb_soc',   name:'% omvormer', col:'#a78bfa',axis:'r',key:'batteryCapacity'}}
+ {{id:'net',   cb:'cb_net',   name:'Accustroom',col:'#38bdf8',axis:'l',key:'bmsCurrent'}},
+ {{id:'bmssoc',cb:'cb_bmssoc',name:'Accu',      col:'#a78bfa',axis:'r',key:'bmsSoc'}}
 ];
 const ALL=LINES.concat(BLINES);
 const C=document.getElementById('c'),X=C.getContext('2d');
@@ -696,18 +912,11 @@ async function load(day){{
  const cr=await fetch(`/data?day=${{day}}&key=pvGeneratedEnergyOfDay`)
    .then(r=>r.json()).catch(()=>({{points:[]}}));
  out._pv=cr.points||[];
- // Series for the dedicated battery chart ('net' = charge - discharge).
+ // Series for the dedicated battery chart (BMS: + laden / - ontladen).
  for(const ln of BLINES){{
-  if(ln.keys){{
-   const parts=await Promise.all(ln.keys.map(k=>
-     fetch(`/data?day=${{day}}&key=${{k}}`).then(r=>r.json()).catch(()=>({{points:[]}}))));
-   const mm=new Map((parts[1].points||[]).map(p=>[p[0],p[1]]));
-   out['b_'+ln.id]=(parts[0].points||[]).map(p=>[p[0],p[1]-(mm.get(p[0])||0)]);
-  }}else{{
-   const r=await fetch(`/data?day=${{day}}&key=${{ln.key}}`)
-     .then(r=>r.json()).catch(()=>({{points:[]}}));
-   out['b_'+ln.id]=r.points||[];
-  }}
+  const r=await fetch(`/data?day=${{day}}&key=${{ln.key}}`)
+    .then(r=>r.json()).catch(()=>({{points:[]}}));
+  out['b_'+ln.id]=r.points||[];
  }}
  cache[day]=out;return out;
 }}
@@ -920,6 +1129,42 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send("not found", "text/plain", 404)
 
+    def _json(self, obj, code=200):
+        self._send(json.dumps(obj), "application/json", code)
+
+    def do_POST(self):
+        """Lokale Pi: /enroll (eenmalige koppelcode) en /ingest (ondertekende push)."""
+        u = urllib.parse.urlparse(self.path)
+        if u.path not in ("/enroll", "/ingest"):
+            self._send("not found", "text/plain", 404)
+            return
+        if ingest is None:
+            self._json({"ok": False, "error": "ingest niet beschikbaar"}, 503)
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 1_000_000:
+            self._json({"ok": False, "error": "body ontbreekt of is te groot"}, 400)
+            return
+        body = self.rfile.read(n)
+        try:
+            if u.path == "/enroll":
+                self._json(ingest.handle_enroll(body))
+            else:
+                device_id, _plain, samples = ingest.handle_ingest(self.headers, body)
+                accepted, skipped = ingest_samples(samples)
+                apply_local_state(samples)
+                ingest.touch_device(device_id, accepted)
+                self._json({"ok": True, "accepted": accepted, "skipped": skipped})
+        except ingest.IngestError as e:
+            self._json({"ok": False, "error": e.msg}, e.status)
+            print(f"[ingest] {u.path} 4xx/5xx: {e.status} {e.msg}", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001
+            self._json({"ok": False, "error": "serverfout"}, 500)
+            print(f"[ingest] {u.path} fout: {e!r}", file=sys.stderr)
+
     def log_message(self, *a):
         pass
 
@@ -934,4 +1179,5 @@ def cmd_serve():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "serve"
-    {"login": cmd_login, "serve": cmd_serve, "once": cmd_once}.get(cmd, cmd_serve)()
+    {"login": cmd_login, "serve": cmd_serve, "once": cmd_once,
+     "enroll": cmd_enroll, "devices": cmd_devices, "revoke": cmd_revoke}.get(cmd, cmd_serve)()

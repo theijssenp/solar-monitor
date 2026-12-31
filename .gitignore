@@ -10,6 +10,11 @@ __pycache__/
 *.pyc
 .venv/
 *.env
-config.json
-state.json
-soc.json
+# ingest-sleutels en apparaatregistratie (herm-kant en Pi-kant)
+solar-mlkem.key
+devices.json
+enroll-codes.json
+ingest-nonces.json
+pi/solar-pi.json
+pi/solar-ingest.key
+pi/var/

@@ -299,3 +299,75 @@ graceful fallback (import mislukt → ingest-endpoint uit, dashboard ongemoeid).
 3. Accu-kabel (C): laagdrempelig, geen conflict met de dongle, levert meteen de echte SOC.
 4. Omvormer-kabel (B): bewust kiezen i.v.m. het dongle-conflict.
 5. Dashboard + repo bijwerken met de lokale data (D).
+
+---
+
+## E. Implementatie (stand 31 december 2026) — wat er nu staat
+
+### Wat er live werkt
+- Accu lokaal uitgelezen op de Pi (`~/solar-pi`, gedeployed met `deploy-pi.sh` uit deze repo, map `pi/`).
+  PL2303-adapter in de console-poort van de master-pack → `/dev/ttyUSB0`, 115200 8N1.
+  4× US5000C Plus, 16-pack-tabel; het aantal aanwezige packs komt eruit (nu 4).
+- Push naar herm elke 30 s: `POST https://solar.hodc.nl/ingest`, HMAC-ondertekend en
+  als CASCADE-envelope (ML-KEM-1024 + AES-256-GCM). Koppelen gedaan via `main.py enroll`
+  → `solar_enroll.py` (device-id `sc01rsp-8d8ecb`).
+- herm: `ingest.py` + `main.py` (ingest-merge, BMS-kaarten, `enroll/devices/revoke` CLI);
+  vhost `solar.hodc.nl` stuurt `/enroll` en `/ingest` met `[P]` door naar :8080 zonder
+  cookie-gate (`deploy-vhost.sh`).
+- Opstart op de Pi: `crontab` `@reboot sleep 25; cd ~/solar-pi && python3 daemon.py >> var/daemon.log`.
+  NTP is gesynchroniseerd (`timedatectl`: yes); RTC ontbreekt (normaal bij een Pi).
+- De omvormer blijft via de cloud (Solar of Things-dongle) komen: die data staat
+  ongewijzigd op solar.hodc.nl. De Pi levert alleen de accu (BMS) en die wint waar
+  ze botst. `inverter_port=/dev/ttyUSB9` (bewust onbestaand) houdt de lokale
+  omvormerlezer uit; kabel (B) is dus niet nodig zolang de dongle erin zit.
+- Conflict dat daaruit volgt: de omvormer ziet de BMS niet en gokt zijn SOC uit de
+  accuspanning (23% waar de BMS 68% zegt). Met een echte `bmsSoc` verdwijnt de kaart
+  "Accu % (omvormer)" uit het dashboard; de waarde blijft in de tabel en de grafiek.
+  `source` staat dan op `local+cloud`.
+
+### Gemeten Pylontech-consoleconventies (geijkt op de echte packs, `pylon.py --capture`)
+| kolom | eenheid | voorbeeld | betekenis |
+|---|---|---|---|
+| Volt / Vlow / Vhigh | mV | 49618 → 49,618 V | pack- en celspanningen |
+| Curr | mA | −11709 → −11,709 A | negatief = **ontladen** |
+| Tempr / Tlow / Thigh / MosTempr | m°C | 22100 → 22,1 °C | 1000, niet 10 |
+| Coulomb | % | 73% | SOC per pack |
+| Base.St | — | Dischg / Charge / Idle / Absent | afwezige packs tellen niet mee |
+
+De uitvoer is een **tabel** (kolomkoppen + rijen), geen key/value-paren; de Time-kolom is
+twee tokens breed (datum + tijd) en wordt samengevoegd. Samenvatting over de packs:
+SOC = gemiddelde Coulomb, stroom = som, vermogen = V×I, cel/temp-min/max = uitersten.
+
+### Correcties op D.2–D.4 tijdens de bouw
+1. **Apparaatsleutel bewaren, niet hashen.** D.3 zegt `key_hash = sha256(device_key)`; met
+   alleen een hash kan herm een HMAC niet verifiëren. `devices.json` (0600) bevat de
+   sleutel zelf, met `key_hash` als index. HMAC blijft de second line na ML-KEM.
+2. **Sleuteluitwisseling in twee fasen op één koppelcode.** Fase 1 (`/enroll {code, device}`)
+   geeft `device_id` + `server_pub` + `fingerprint`; pas na fingerprint-controle stuurt de Pi
+   zijn 32-byte apparaatsleutel **versleuteld naar de server-ek** (`key_env`, CASCADE-envelope).
+   Cloudflare termineert TLS, dus een sleutel in klare tekst op de lijn is geen optie.
+   De code is na fase 2 opgebruikt; `revoke` haalt een device uit de acceptatie.
+3. **Cloudflare blokkeert de standaard python-urllib User-Agent** (`HTTP 403 / error code 1010`).
+   `cascade_client.py` stuurt daarom `User-Agent: solar-pi/1.0 (CASCADE ingest)`. Zonder die
+   header komt de enroll niet door; curl werkte wel, wat het lang ondoorzichtig maakte.
+4. **De SOC-schatting wijkt tientallen procenten af** (integratie na herstart/gat): 70% BMS
+   tegen 44,7% geschat. Daarom verdringt een echte `bmsSoc` (of `batteryCapacity`) de
+   `socEstimate`; de "Laadtempo"-tegel gebruikt de BMS-waarde als die er is.
+5. **`sqlite3`-connectie per thread.** In daemon-modus faalde de reader met
+   `SQLite objects created in a thread can only be used in that same thread`; reader en
+   pusher hebben nu elk een eigen connectie (WAL + timeout=30).
+6. **`/dev/ttyUSB0`/`ttyUSB1` wisselen** bij omsteken of herstart. Config kent daarom
+   `battery_by_id` / `inverter_by_id` (substring van de by-id-naam); hier
+   `battery_by_id = DRECb2A5414` (unieke serienummer van de PL2303).
+
+### Testen
+- `tests/test_ingest.py` — 24 checks (codes, enroll fase 1+2, HMAC, replay, tamper, revoke,
+  dedupe, CSV-sortering, state-merge, dashboard).
+- `tests/test_pi_e2e.py` — nep-omvormer + nep-BMS op pty's → echte `pi/`-code → herm-handler;
+  gebruikt de échte tabelvorm van de BMS, controleert queue, push, CSV-rij en kaarten.
+- Beide groen op 31-12-2026.
+
+### Nog open
+- Omvormerkabel (B): kiezen of de wifi-dongle eruit gaat; daarna `inverter_by_id` vullen.
+- SSD (A) en de netwerk-hardening (knelpunt 1) staan nog.
+- `git commit` van deze wijzigingen staat nog open (repo heeft geen remote).
