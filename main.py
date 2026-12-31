@@ -1270,8 +1270,7 @@ def dashboard():
 <title>{st.get('device_name') or 'Omvormer'}</title><style>{CSS}</style></head><body>
 <div id="tip"></div>
 <header><div><h1>{st.get('device_name') or 'Omvormer'}</h1>
-<div class="sub">Meting: {when} · opgehaald: {fetched} UTC</div></div>
-<div><a href="/preview" style="color:#38bdf8;text-decoration:none;font-size:14px">🎨 Preview</a></div></header>
+<div class="sub">Meting: {when} · opgehaald: {fetched} UTC</div></div></header>
 {banner}
 <div class="grid" style="padding:12px 20px 0">{gen_cards}</div>
 {battery_bar(fields)}
@@ -1544,8 +1543,6 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         if u.path in ("/", "/index.html"):
             self._send(dashboard())
-        elif u.path == "/preview":
-            self._send(preview_dashboard(read_state()))
         elif u.path == "/chart":  # old bookmark: chart now lives on the dashboard
             self.send_response(302); self.send_header("Location", "/")
             self.end_headers()
