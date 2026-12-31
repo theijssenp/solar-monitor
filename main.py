@@ -1000,6 +1000,25 @@ def grid_bar(fields):
                                              icon='<svg width="44" height="28" viewBox="0 0 44 28" class="dsel" role="img" aria-label="Aggregaat"><rect x="6" y="7" width="28" height="13" rx="1.5" fill="#ef4444" stroke="#7f1d1d" stroke-width="1"/><rect x="8" y="10" width="11" height="7" rx="0.8" fill="#0f172a" opacity="0.45"/><line x1="10.5" y1="10" x2="10.5" y2="17" stroke="#334155" stroke-width="0.6"/><line x1="13" y1="10" x2="13" y2="17" stroke="#334155" stroke-width="0.6"/><line x1="15.5" y1="10" x2="15.5" y2="17" stroke="#334155" stroke-width="0.6"/><line x1="18" y1="10" x2="18" y2="17" stroke="#334155" stroke-width="0.6"/><rect x="21" y="9.5" width="10" height="9" rx="0.8" fill="#1e293b" stroke="#0f172a" stroke-width="0.6"/><rect x="22.5" y="11" width="7" height="1.2" rx="0.5" fill="#ef4444"/><rect x="22.5" y="13.2" width="7" height="1.2" rx="0.5" fill="#ef4444" opacity="0.85"/><rect x="22.5" y="15.4" width="7" height="1.2" rx="0.5" fill="#ef4444" opacity="0.7"/><rect x="16" y="3.5" width="5" height="3.5" rx="1" fill="#facc15" stroke="#7f1d1d" stroke-width="0.8"/><circle cx="10" cy="22.5" r="2.5" fill="#334155" stroke="#0f172a"/><circle cx="30" cy="22.5" r="2.5" fill="#334155" stroke="#0f172a"/><rect x="1.5" y="11" width="4.5" height="2.4" rx="1.2" fill="#94a3b8"/><circle cx="1.5" cy="12.2" r="1.4" fill="#64748b"/><rect x="22" y="20.5" width="4.5" height="4" rx="1" fill="#3b82f6" stroke="#1e3a8a" stroke-width="0.6"/><path d="M22 22.5 h-8" stroke="#0f172a" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>')
 
 
+def consumption_avg_7d(today):
+    """Gemiddeld dagverbruik (kWh) over de afgelopen 7 dagen (incl. vandaag).
+
+    Alleen dagen met een complete meting tellen mee (>= 20 rijen), zodat
+    halve/lege dagen het gemiddelde niet vertekenen.
+    """
+    from datetime import timedelta
+    days = []
+    d0 = datetime.strptime(today, "%Y-%m-%d")
+    for i in range(7):
+        d = (d0 - timedelta(days=i)).strftime("%Y-%m-%d")
+        en, n = energy_estimates(d)
+        if n >= 20 and en.get("outputActivePower") is not None:
+            days.append(en["outputActivePower"])
+    if not days:
+        return None, 0
+    return sum(days) / len(days), len(days)
+
+
 def day_bar(name, kwh, col, icon=""):
     """Dagtotaal in kWh."""
     if kwh is None:
@@ -1066,8 +1085,9 @@ def dashboard():
     pv_day = counter_day_total(today, "pvGeneratedEnergyOfDay")
     if pv_day is None:
         pv_day = fields.get("pvGeneratedEnergyOfDay", {}).get("value")
+    _avg7, _n7 = consumption_avg_7d(today)
     day_bars = (day_bar("PV vandaag", pv_day, BLUE, icon="\u2600\ufe0f")
-                + day_bar("Verbruik vandaag (geschat)", en.get("outputActivePower"), ORANGE, icon="\U0001f50c"))
+                + day_bar("Gem. verbruik 7 dgn (geschat)", _avg7, ORANGE, icon="\U0001f50c"))
     if "mainsPower" in en and en["mainsPower"] > 0.05:
         cards.append(f'<div class="card hl"><div class="k">Van net vandaag (geschat)</div>'
                      f'<div class="v">{en["mainsPower"]:.1f} <span class="u">kWh</span></div></div>')
