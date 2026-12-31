@@ -755,13 +755,38 @@ CSS = """
 """
 
 
+GREEN, YELLOW, RED, BLUE = "#22c55e", "#facc15", "#ef4444", "#3b82f6"
+PV_MAX_W = 5000      # volle schaal per balk
+LOAD_MAX_W = 11000
+GRID_MAX_W = 5000
+
+
 def battery_color(soc):
     """Groen vanaf 60%, geel tussen 30 en 60%, rood op 30% en lager."""
-    if soc >= 60:
-        return "#22c55e"
-    if soc > 30:
-        return "#facc15"
-    return "#ef4444"
+    return GREEN if soc >= 60 else YELLOW if soc > 30 else RED
+
+
+def usage_color(value, green_to, yellow_to):
+    """Omgekeerd aan de accu: laag is groen, hoog is rood (grenzen inclusief)."""
+    return GREEN if value <= green_to else YELLOW if value <= yellow_to else RED
+
+
+def bar(name, label, text, pct, col, ticks=(), cap=False):
+    """Eén horizontale balk; pct (0-100) is de vulling, ticks zijn grenzen in %."""
+    pct = max(0.0, min(100.0, pct))
+    marks = "".join(f'<i class="tick" style="left:{t:g}%"></i>' for t in ticks)
+    return (f'<div class="bat"><div class="top"><span class="k">{label}</span>'
+            f'<span class="pct" style="color:{col}">{text}</span></div>'
+            f'<div class="body"><div class="shell" role="meter" aria-label="{name}" '
+            f'aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct:.4g}" '
+            f'aria-valuetext="{text}">'
+            f'<div class="fill" style="width:{pct:.4g}%;background:{col}"></div>{marks}</div>'
+            + ('<div class="cap"></div>' if cap else "") + '</div></div>')
+
+
+def _watt(fields, key):
+    kw = (fields.get(key) or {}).get("value")
+    return None if kw is None else max(0, round(float(kw) * 1000))
 
 
 def battery_bar(fields):
@@ -770,36 +795,40 @@ def battery_bar(fields):
     if soc is None:
         return ""
     soc = max(0.0, min(100.0, float(soc)))
-    col = battery_color(soc)
     cur = (fields.get("bmsCurrent") or {}).get("value")
     state = ""
     if cur is not None:
         state = " · laden" if cur > 0.05 else " · ontladen" if cur < -0.05 else " · rust"
-    return (f'<div class="bat"><div class="top"><span class="k">Accu{state}</span>'
-            f'<span class="pct" style="color:{col}">{soc:g}%</span></div>'
-            f'<div class="body"><div class="shell" role="meter" aria-label="Accu" '
-            f'aria-valuemin="0" aria-valuemax="100" aria-valuenow="{soc:g}">'
-            f'<div class="fill" style="width:{soc:g}%;background:{col}"></div>'
-            f'<i class="tick" style="left:30%"></i><i class="tick" style="left:60%"></i>'
-            f'</div><div class="cap"></div></div></div>')
-
-
-PV_MAX_W = 5000  # volle schaal van de PV-balk
+    return bar("Accu", f"Accu{state}", f"{soc:g}%", soc, battery_color(soc), (30, 60), cap=True)
 
 
 def pv_bar(fields):
-    """Blauwe balk met het huidige PV-vermogen, 0 tot PV_MAX_W."""
-    kw = (fields.get("generationPower") or {}).get("value")
-    if kw is None:
+    """Blauwe balk met het huidige PV-vermogen."""
+    w = _watt(fields, "generationPower")
+    if w is None:
         return ""
-    watt = max(0, round(float(kw) * 1000))
-    pct = min(100.0, watt / PV_MAX_W * 100)
-    return (f'<div class="bat"><div class="top"><span class="k">PV nu · schaal tot {PV_MAX_W} W</span>'
-            f'<span class="pct" style="color:#3b82f6">{watt} W</span></div>'
-            f'<div class="body"><div class="shell" role="meter" aria-label="PV-vermogen" '
-            f'aria-valuemin="0" aria-valuemax="{PV_MAX_W}" aria-valuenow="{min(watt, PV_MAX_W)}">'
-            f'<div class="fill" style="width:{pct:g}%;background:#3b82f6"></div>'
-            f'</div></div></div>')
+    return bar("PV-vermogen", f"PV nu · schaal tot {PV_MAX_W} W", f"{w} W",
+               w / PV_MAX_W * 100, BLUE)
+
+
+def load_bar(fields):
+    """Huidig verbruik als % van 11 kW: groen t/m 30%, geel t/m 75%, dan rood."""
+    w = _watt(fields, "outputActivePower")
+    if w is None:
+        return ""
+    pct = w / LOAD_MAX_W * 100
+    return bar("Verbruik", f"Verbruik nu · {w} W van {LOAD_MAX_W} W", f"{pct:.0f}%",
+               pct, usage_color(pct, 30, 75), (30, 75))
+
+
+def grid_bar(fields):
+    """Vermogen dat van het net komt: groen t/m 2500 W, geel t/m 4200 W, dan rood."""
+    w = _watt(fields, "mainsPower")
+    if w is None:
+        return ""
+    return bar("Van het net", f"Van het net · schaal tot {GRID_MAX_W} W", f"{w} W",
+               w / GRID_MAX_W * 100, usage_color(w, 2500, 4200),
+               (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100))
 
 
 def dashboard():
@@ -903,6 +932,8 @@ def dashboard():
 {banner}
 {battery_bar(fields)}
 {pv_bar(fields)}
+{load_bar(fields)}
+{grid_bar(fields)}
 <div class="grid">{''.join(cards)}</div>
 <h2>Grafiek</h2>
 <div class="ctl">
