@@ -817,7 +817,7 @@ def load_bar(fields):
     if w is None:
         return ""
     pct = w / LOAD_MAX_W * 100
-    return bar("Belasting", f"Belasting · {w} W van {LOAD_MAX_W} W", f"{pct:.0f}%",
+    return bar("Belasting", f"Belasting · {pct:.0f}% van {LOAD_MAX_W} W", f"{w} W",
                pct, usage_color(pct, 30, 75), (30, 75))
 
 
