@@ -878,6 +878,7 @@ CSS = """
  .card{background:#1e293b;border-radius:12px;padding:14px}
  .card.hl{background:#164e63}
  .k{color:#94a3b8;font-size:13px} .v{font-size:24px;font-weight:600;margin-top:6px}
+ .ico{margin-right:6px;font-size:15px}
  .u{font-size:14px;color:#94a3b8;font-weight:400}
  .warn{background:#7f1d1d;color:#fecaca;padding:10px 20px;font-size:14px}
  footer{color:#64748b;font-size:12px;padding:0 20px 24px}
@@ -929,11 +930,15 @@ def usage_color(value, green_to, yellow_to):
     return GREEN if value <= green_to else YELLOW if value <= yellow_to else RED
 
 
-def bar(name, label, text, pct, col, ticks=(), cap=False):
-    """Eén horizontale balk; pct (0-100) is de vulling, ticks zijn grenzen in %."""
+def bar(name, label, text, pct, col, ticks=(), cap=False, icon=""):
+    """Eén horizontale balk; pct (0-100) is de vulling, ticks zijn grenzen in %.
+
+    `icon` is een optioneel pictogram (emoji) vóór de label-tekst.
+    """
     pct = max(0.0, min(100.0, pct))
     marks = "".join(f'<i class="tick" style="left:{t:g}%"></i>' for t in ticks)
-    return (f'<div class="bat"><div class="top"><span class="k">{label}</span>'
+    icon_html = f'<span class="ico">{icon}</span>' if icon else ""
+    return (f'<div class="bat"><div class="top"><span class="k">{icon_html}{label}</span>'
             f'<span class="pct" style="color:{col}">{text}</span></div>'
             f'<div class="body"><div class="shell" role="meter" aria-label="{name}" '
             f'aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct:.4g}" '
@@ -960,7 +965,7 @@ def battery_bar(fields):
     # Resterende energie uit lading x nominale inhoud van de aanwezige accu's.
     total = ((fields.get("bmsPacks") or {}).get("value") or PACKS) * PACK_KWH
     label = f"Accu{state} · nog {soc / 100 * total:.1f} van {total:.1f} kWh"
-    return bar("Accu", label, f"{soc:g}%", soc, battery_color(soc), (30, 60), cap=True)
+    return bar("Accu", label, f"{soc:g}%", soc, battery_color(soc), (30, 60), cap=True, icon="\U0001f50b")
 
 
 def pv_bar(fields):
@@ -969,7 +974,7 @@ def pv_bar(fields):
     if w is None:
         return ""
     return bar("PV-vermogen", f"PV nu · schaal tot {PV_MAX_W} W", f"{w} W",
-               w / PV_MAX_W * 100, BLUE)
+               w / PV_MAX_W * 100, BLUE, icon="\u2600\ufe0f")
 
 
 def load_bar(fields):
@@ -979,7 +984,7 @@ def load_bar(fields):
         return ""
     pct = w / LOAD_MAX_W * 100
     return bar("Belasting", f"Belasting · {pct:.0f}% van {LOAD_MAX_W} W", f"{w} W",
-               pct, usage_color(pct, 30, 75), (30, 75))
+               pct, usage_color(pct, 30, 75), (30, 75), icon="\U0001f3e0")
 
 
 def grid_bar(fields):
@@ -989,7 +994,7 @@ def grid_bar(fields):
         return ""
     return bar("Van het net", f"Binnen via net/aggregaat · schaal tot {GRID_MAX_W} W", f"{w} W",
                w / GRID_MAX_W * 100, usage_color(w, 2500, 4200),
-               (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100))
+               (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100), icon="\U0001f50c")
 
 
 def day_bar(name, kwh, col):
