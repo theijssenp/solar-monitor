@@ -53,6 +53,7 @@ TZ = ZoneInfo("Europe/Amsterdam")
 BASE_DIR = os.environ.get("SOT_DIR", os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.environ.get("SOT_CONFIG", os.path.join(BASE_DIR, "config.json"))
 STATE_FILE = os.environ.get("SOT_STATE", os.path.join(BASE_DIR, "state.json"))
+GEN_FILE = os.environ.get("SOT_GEN", os.path.join(BASE_DIR, "generator.json"))
 HIST_DIR = os.environ.get("SOT_HIST", os.path.join(BASE_DIR, "history"))
 SOC_FILE = os.environ.get("SOT_SOC", os.path.join(BASE_DIR, "soc.json"))
 PORT = int(os.environ.get("SOT_PORT", "8080"))
@@ -135,6 +136,141 @@ LOG_KEY_NAMES = dict(LOG_KEYS)
 # Power keys (kW) that can be integrated into energy (kWh).
 POWER_KEYS = {"generationPower": "PV", "outputActivePower": "Verbruik",
               "mainsPower": "Net"}
+
+# --- Aggregaat-uurteller ------------------------------------------------------
+# De cloud meldt geen expliciete aggregaatstatus, dus we detecteren draaien
+# via mainsPower (AC-in > 0,5 kW, precies de balk "Binnen via net/aggregaat").
+# De telling staat in generator.json: {"per_day": {"YYYY-MM-DD": sec}}.
+# Totaal = som van alle dagen. Handmatige correctie: `main.py gen-uur <uren>`
+# (telt één keer mee via de dag "_correctie").
+GEN_OFF_SEC = 180          # geen meting langer dan 3 min: sessie sluiten
+GEN_GAP_SEC = 900          # gat langer dan 15 min telt niet meer mee
+
+
+def _fval(fields, key):
+    f = fields.get(key)
+    try:
+        return float(f["value"]) if isinstance(f, dict) else None
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def generator_running(fields):
+    """True wanneer het aggregaat (waarschijnlijk) draait.
+
+    Detectie loopt via mainsPower: AC-in (net of aggregaat) met meer dan
+    0,5 kW is hetzelfde signaal als de balk "Binnen via net/aggregaat" op
+    het dashboard die dan groen/geel loopt. Bij stilstand staat mainsPower
+    op 0 en telt de teller niet mee.
+    """
+    mp = _fval(fields, "mainsPower")
+    return mp is not None and mp > 0.5
+
+
+def _clean_gen(g):
+    """generator.json valideren en opschonen."""
+    if not isinstance(g, dict):
+        return {}
+    per_day = {d: int(s) for d, s in (g.get("per_day") or {}).items()
+               if isinstance(d, str) and isinstance(s, (int, float))}
+    return {"last_seen": int(g.get("last_seen") or 0),
+            "in_session": bool(g.get("in_session")),
+            "manual_correctie_sec": int(g.get("manual_correctie_sec") or 0),
+            "per_day": per_day}
+
+
+def _read_gen():
+    try:
+        with open(GEN_FILE) as f:
+            return _clean_gen(json.load(f))
+    except Exception:
+        return {}
+
+
+def _write_gen(g):
+    tmp = GEN_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(g, f, separators=(",", ":"))
+    os.replace(tmp, GEN_FILE)
+
+
+def gen_update(fields, epoch=None, dry_run=False):
+    """Aggregaat-duur updaten op basis van één meting; geeft de teller-status.
+
+    per_day["YYYY-MM-DD"] is de enige hold: elke meting voegt de verstreken
+    tijd sinds de vorige meting toe (max GEN_GAP_SEC, zodat een lang gat niet
+    meetelt). "Totaal" is de som van alle dagen. Handmatige correcties komen
+    in manual_correctie_sec en tellen één keer mee in het totaal.
+    """
+    epoch = int(epoch or time.time())
+    running = generator_running(fields)
+    g = _read_gen()
+    if not g:
+        g = {"last_seen": 0, "in_session": False,
+             "manual_correctie_sec": 0, "per_day": {}}
+    changed = False
+    # Handmatige correctie (main.py gen-uur) één keer verrekenen.
+    mc = g.get("manual_correctie_sec") or 0
+    if mc:
+        g["per_day"]["_correctie"] = g["per_day"].get("_correctie", 0) + mc
+        g["manual_correctie_sec"] = 0
+        changed = True
+    if running:
+        last = g.get("last_seen") or 0
+        day = datetime.fromtimestamp(epoch, TZ).strftime("%Y-%m-%d")
+        last_day = (datetime.fromtimestamp(last, TZ).strftime("%Y-%m-%d")
+                    if last else None)
+        if last and last_day == day:
+            # alleen binnen dezelfde dag optellen; een dagovergang is een verse start
+            dt = min(max(epoch - last, 0), GEN_GAP_SEC)
+            if dt and not dry_run:
+                pd = g.setdefault("per_day", {})
+                pd[day] = pd.get(day, 0) + dt
+                changed = True
+        g["in_session"] = True
+        g["last_seen"] = epoch
+        changed = True          # last_seen/in_session altijd vastleggen
+    elif g.get("in_session") and epoch - (g.get("last_seen") or 0) > GEN_OFF_SEC:
+        g["in_session"] = False   # sessie stilgevallen; teller staat al op pen
+        changed = True
+    if changed and not dry_run:
+        _write_gen(g)
+    return g
+
+
+def gen_day_seconds(day):
+    """Aggregaat-seconde teller-per-dag."""
+    return int((_read_gen().get("per_day") or {}).get(day, 0))
+
+
+def gen_total_seconds():
+    """Som van alle dagen incl. handmatige correctie (_correctie)."""
+    pd = _read_gen().get("per_day") or {}
+    return sum(int(s) for s in pd.values() if isinstance(s, (int, float)))
+
+
+def gen_hhmm(sec):
+    """seconden -> 'X u Y m' (of 'Y m' onder een uur)."""
+    sec = int(round(sec))
+    h, m = divmod(sec // 60, 60)
+    if h:
+        return f"{h} u {m:02d} m"
+    return f"{m} m"
+
+
+def cmd_gen_uur(args):
+    """main.py gen-uur 12.5  →  correctie van 12,5 uur verwerken."""
+    if len(args) != 1:
+        raise SystemExit("Gebruik: main.py gen-uur <uren>  (bijv. 12.5)")
+    try:
+        uren = float(args[0].replace(",", "."))
+    except ValueError:
+        raise SystemExit("Gebruik: main.py gen-uur <uren>  (bijv. 12.5)")
+    g = _read_gen() or {"per_day": {}, "last_seen": 0,
+                        "in_session": False, "manual_correctie_sec": 0}
+    g["manual_correctie_sec"] = int(round(uren * 3600))
+    _write_gen(g)
+    print(f"Correctie van {uren:g} u genoteerd — wordt verrekend bij de volgende meting.")
 
 
 # ---------------------------------------------------------------- signing ----
@@ -719,6 +855,7 @@ def poller():
             if any((fl.get(k) or {}).get("value") is not None
                    for k in ("bmsSoc", "batteryCapacity")):
                 fl.pop("socEstimate", None)
+            gen_update(fl, int(time.time()))
             write_state(st)
             append_history(st)
         except Exception as e:
@@ -951,6 +1088,15 @@ def dashboard():
         state = "laden" if net > 0.05 else "ontladen" if net < -0.05 else "rust"
         cards.append(f'<div class="{cls}"><div class="k">Netto accustroom ({state})</div>'
                      f'<div class="v">{net:+g} <span class="u">A</span></div></div>')
+    # Aggregaat-uurteller: vandaag + totaal (generator.json, zie gen_update).
+    gg = _read_gen()
+    today_sec = int((gg.get("per_day") or {}).get(today, 0))
+    running_now = generator_running(fields)
+    dot = '<span style="color:#34d399">●</span> ' if running_now else ''
+    cards.append(f'<div class="card"><div class="k">🔌 {dot}Aggregaat vandaag</div>'
+                 f'<div class="v">{gen_hhmm(today_sec)}</div></div>')
+    cards.append(f'<div class="card"><div class="k">🔌 Totaal aggregaat</div>'
+                 f'<div class="v">{gen_hhmm(gen_total_seconds())}</div></div>')
     accents = {"generationPower": "#fbbf24", "outputActivePower": "#f87171",
                "outputLoadPercent": "#fb923c", "mainsPower": "#34d399"}
     # Accu % en -spanning van de omvormer staan bewust niet in KNOWN: hij heeft
@@ -1343,5 +1489,7 @@ def cmd_serve():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "serve"
-    {"login": cmd_login, "serve": cmd_serve, "once": cmd_once,
-     "enroll": cmd_enroll, "devices": cmd_devices, "revoke": cmd_revoke}.get(cmd, cmd_serve)()
+    cmds = {"login": cmd_login, "serve": cmd_serve, "once": cmd_once,
+            "enroll": cmd_enroll, "devices": cmd_devices, "revoke": cmd_revoke,
+            "gen-uur": lambda: cmd_gen_uur(sys.argv[2:])}
+    cmds.get(cmd, cmd_serve)()
