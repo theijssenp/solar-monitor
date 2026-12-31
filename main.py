@@ -759,7 +759,7 @@ CSS = """
  .bat .fill{height:100%;border-radius:4px}
  .bat .cap{width:6px;height:16px;background:#64748b;border-radius:0 4px 4px 0}
  .bat .tick{position:absolute;top:0;bottom:0;width:1px;background:#94a3b880}
- .packs{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;padding:12px 20px 20px}
+ .packs{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;padding:12px 20px 0}
  .pack{background:#1e293b;border-radius:12px;padding:14px;font-size:14px}
  .pack .bat{margin:0 0 12px;padding:0}
  .pack .row{display:flex;justify-content:space-between;padding:2px 0}
@@ -851,7 +851,7 @@ def grid_bar(fields):
 
 
 def pack_cards(st):
-    """De losse accu's, onderaan het dashboard; leeg zonder verse Pi-data.
+    """De losse accu's, direct onder de balken; leeg zonder verse Pi-data.
 
     Alleen velden uit de laatste push (local_keys) tellen mee, zodat een accu
     die wegvalt niet met zijn oude waarden blijft staan.
@@ -1001,6 +1001,7 @@ def dashboard():
 {pv_bar(fields)}
 {load_bar(fields)}
 {grid_bar(fields)}
+{pack_cards(st)}
 <div class="grid">{''.join(cards)}</div>
 <h2>Grafiek</h2>
 <div class="ctl">
@@ -1023,7 +1024,6 @@ def dashboard():
  <label><input type="checkbox" id="cb_bmssoc" checked><i style="background:#a78bfa"></i>Accu % (rechts)</label>
 </div>
 <canvas id="c2" width="1000" height="320"></canvas>
-{pack_cards(st)}
 <details><summary>Alle waarden ({len(fields)})</summary><table>{rows}</table></details>
 <footer>Cloud opgehaald elke {POLL_SECONDS} s · pagina ververst bij stilstand · vermogen in kW · gegevens van Solar of Things · alleen-lezen{note}</footer>
 <script>
