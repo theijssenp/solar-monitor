@@ -18,3 +18,5 @@ ingest-nonces.json
 pi/solar-pi.json
 pi/solar-ingest.key
 pi/var/
+# geheime dashboardlink + cookie voor Apache
+solar-secrets.conf
