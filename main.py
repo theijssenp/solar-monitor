@@ -1002,7 +1002,6 @@ def dashboard():
 {load_bar(fields)}
 {grid_bar(fields)}
 {pack_cards(st)}
-<div class="grid">{''.join(cards)}</div>
 <h2>Grafiek</h2>
 <div class="ctl">
  <button id="prev" title="Vorige dag">◀</button>
@@ -1024,6 +1023,8 @@ def dashboard():
  <label><input type="checkbox" id="cb_bmssoc" checked><i style="background:#a78bfa"></i>Accu % (rechts)</label>
 </div>
 <canvas id="c2" width="1000" height="320"></canvas>
+<h2>Actuele waarden</h2>
+<div class="grid">{''.join(cards)}</div>
 <details><summary>Alle waarden ({len(fields)})</summary><table>{rows}</table></details>
 <footer>Cloud opgehaald elke {POLL_SECONDS} s · pagina ververst bij stilstand · vermogen in kW · gegevens van Solar of Things · alleen-lezen{note}</footer>
 <script>
