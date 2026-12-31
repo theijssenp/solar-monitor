@@ -140,6 +140,9 @@ POWER_KEYS = {"generationPower": "PV", "outputActivePower": "Verbruik",
 # --- Aggregaat-uurteller ------------------------------------------------------
 # De cloud meldt geen expliciete aggregaatstatus, dus we detecteren draaien
 # via mainsPower (AC-in > 0,5 kW, precies de balk "Binnen via net/aggregaat").
+# BESLUIT (Pieter, 31 dec 2026): het huis loopt altijd op het aggregaat voor
+# externe energie — er is geen apart netsignaal. AC-in = aggregaat, dus er
+# wordt NIET op mainsFrequency gefilterd; alle AC-in-tijd telt mee.
 # De telling staat in generator.json: {"per_day": {"YYYY-MM-DD": sec}}.
 # Totaal = som van alle dagen. Handmatige correctie: `main.py gen-uur <uren>`
 # (telt één keer mee via de dag "_correctie").
