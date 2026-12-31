@@ -775,6 +775,8 @@ GREEN, YELLOW, RED, BLUE = "#22c55e", "#facc15", "#ef4444", "#3b82f6"
 PV_MAX_W = 5000      # volle schaal per balk
 LOAD_MAX_W = 11000
 GRID_MAX_W = 5000
+DAY_MAX_KWH = 40     # PV en verbruik per dag op dezelfde schaal, dus vergelijkbaar
+ORANGE = "#fb923c"
 
 
 def battery_color(soc):
@@ -850,6 +852,14 @@ def grid_bar(fields):
                (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100))
 
 
+def day_bar(name, kwh, col):
+    """Dagtotaal in kWh."""
+    if kwh is None:
+        return ""
+    return bar(name, f"{name} · schaal tot {DAY_MAX_KWH} kWh", f"{kwh:.1f} kWh",
+               kwh / DAY_MAX_KWH * 100, col)
+
+
 def pack_cards(st):
     """De losse accu's, direct onder de balken; leeg zonder verse Pi-data.
 
@@ -908,12 +918,8 @@ def dashboard():
     pv_day = counter_day_total(today, "pvGeneratedEnergyOfDay")
     if pv_day is None:
         pv_day = fields.get("pvGeneratedEnergyOfDay", {}).get("value")
-    if pv_day is not None:
-        cards.append(f'<div class="card hl"><div class="k">PV vandaag (teller, reset-gecorr.)</div>'
-                     f'<div class="v">{pv_day:.2f} <span class="u">kWh</span></div></div>')
-    if "outputActivePower" in en:
-        cards.append(f'<div class="card hl"><div class="k">Verbruik vandaag (geschat)</div>'
-                     f'<div class="v">{en["outputActivePower"]:.1f} <span class="u">kWh</span></div></div>')
+    day_bars = (day_bar("PV vandaag", pv_day, BLUE)
+                + day_bar("Verbruik vandaag (geschat)", en.get("outputActivePower"), ORANGE))
     if "mainsPower" in en and en["mainsPower"] > 0.05:
         cards.append(f'<div class="card hl"><div class="k">Van net vandaag (geschat)</div>'
                      f'<div class="v">{en["mainsPower"]:.1f} <span class="u">kWh</span></div></div>')
@@ -1001,6 +1007,7 @@ def dashboard():
 {pv_bar(fields)}
 {load_bar(fields)}
 {grid_bar(fields)}
+{day_bars}
 {pack_cards(st)}
 <h2>Grafiek</h2>
 <div class="ctl">
