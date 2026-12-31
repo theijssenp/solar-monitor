@@ -17,16 +17,30 @@ GAP = 900            # sec, zelfde als GEN_GAP_SEC in main.py
 
 
 def day_seconds(rows, idx):
-    """Seconden dat mainsPower > threshold was, op basis van epoch-deltijden."""
+    """Seconden dat het aggregaat draaide, op basis van epoch-deltijden.
+
+    Rijetn zonder cloud-data (Pi-pushes zonder mainsPower/acV) worden
+    OVERSLAGEN, niet als 0 behandeld: de toestand blijft aan tot een
+    cloudmeting het tegendeel bewijst. AAN = mainsPower > 0,5 kW of
+    acInputVoltage > 1 V (omvormer ziet AC-in).
+    """
     total = 0
     prev_t = prev_on = None
     for row in rows:
         try:
             t = int(row[idx["epoch"]])
-            mp = float(row[idx["mainsPower"]]) if row[idx["mainsPower"]] else 0.0
         except (ValueError, IndexError):
             continue
-        on = mp > THRESHOLD
+        mp_s = row[idx["mainsPower"]] if "mainsPower" in idx else ""
+        ac_s = row[idx["acInputVoltage"]] if "acInputVoltage" in idx else ""
+        if not mp_s and not ac_s:
+            continue                      # geen clouddata: regel overslaan
+        try:
+            mp = float(mp_s) if mp_s else 0.0
+            ac = float(ac_s) if ac_s else 0.0
+        except ValueError:
+            continue
+        on = mp > THRESHOLD or ac > 1.0
         if prev_t is not None and prev_on:
             dt = t - prev_t
             if 0 < dt <= GAP:
