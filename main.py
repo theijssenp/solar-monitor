@@ -869,6 +869,8 @@ def poller():
         time.sleep(POLL_SECONDS)
 
 
+HOUSE_SVG = '<div class="pv-house"><svg width="100%" height="220" viewBox="0 0 400 220" role="img" aria-label="Huis met energiestromen"><rect width="400" height="220" fill="#0b1220"/><circle cx="340" cy="50" r="22" fill="#fbbf24"/><polygon points="120,140 200,90 280,140" fill="#1e293b" stroke="#334155"/><rect x="130" y="140" width="140" height="60" fill="#1e293b" stroke="#334155"/><rect x="150" y="155" width="25" height="20" fill="#fbbf24" opacity="0.8"/><rect x="225" y="155" width="25" height="20" fill="#fbbf24" opacity="0.8"/><path d="M200 90 L200 40" stroke="#fbbf24" stroke-width="3" stroke-dasharray="6 4"><animate attributeName="stroke-dashoffset" from="0" to="20" dur="1s" repeatCount="indefinite"/></path><path d="M200 200 L200 215" stroke="#22c55e" stroke-width="3" stroke-dasharray="6 4"><animate attributeName="stroke-dashoffset" from="0" to="20" dur="1.4s" repeatCount="indefinite"/></path><text x="200" y="16" text-anchor="middle" fill="#fbbf24" font-size="11">PV → huis → accu</text></svg></div>'
+
 CSS = """
  body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
  header{padding:16px 20px;background:#1e293b;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
@@ -1093,6 +1095,70 @@ def pack_cards(st):
     return f'<h2>Accu\'s apart</h2><div class="packs">{"".join(cards)}</div>'
 
 
+def preview_week_strip(today):
+    """7-daagse strip: zelfvoorzieningsgraad per dag als gekleurd blokje."""
+    from datetime import timedelta
+    d0 = datetime.strptime(today, "%Y-%m-%d")
+    blocks = ""
+    for i in range(7):
+        d = (d0 - timedelta(days=i)).strftime("%Y-%m-%d")
+        en, n = energy_estimates(d)
+        if n < 20:
+            blocks += '<i class="wk" style="background:#1e293b" title="' + d + '"></i>'
+            continue
+        load = en.get("outputActivePower", 0) or 0
+        gen = counter_day_total(d, "pvGeneratedEnergyOfDay") or 0
+        ratio = gen / load if load > 0 else 1
+        col = "#22c55e" if ratio >= 1 else "#facc15" if ratio >= 0.5 else "#ef4444"
+        blocks += '<i class="wk" style="background:' + col + '" title="' + d + '"></i>'
+    return ('<div class="pv-week"><div class="k">Zelfvoorziening 7 dgn</div>'
+            '<div class="wkrow">' + blocks + '</div></div>')
+
+
+def preview_panel():
+    """Cumulatieve opbrengst + aggregaat-uren + milestone."""
+    tot = gen_total_seconds()
+    cum_pv = 0.0
+    for d in available_days():
+        cum_pv += counter_day_total(d, "pvGeneratedEnergyOfDay") or 0
+    return ('<div class="pv-panel"><div class="k">Sinds installatie</div>'
+            '<div class="pv-big">' + f"{cum_pv:.0f} kWh zon</div>"
+            '<div class="pv-sub">' + gen_hhmm(tot) + ' aggregaat</div></div>')
+
+
+def preview_dashboard(st):
+    """Preview-pagina met nieuwe ideeën, naast het dashboard."""
+    tot_sec = gen_total_seconds()
+    return f"""<!doctype html><html lang="nl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preview · {st.get('device_name') or 'Omvormer'}</title><style>{CSS}
+.pv-house,.pv-week,.pv-panel{{margin:14px 20px;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:12px}}
+.pv-week .k,.pv-panel .k{{color:#94a3b8;font-size:13px;margin-bottom:8px}}
+.wkrow{{display:flex;gap:6px}}.wk{{width:34px;height:34px;border-radius:6px;display:inline-block}}
+.pv-big{{font-size:28px;font-weight:700;color:#fbbf24}}.pv-sub{{color:#94a3b8;font-size:14px;margin-top:4px}}
+.pv-count{{font-variant-numeric:tabular-nums}}</style></head><body>
+<header><div><h1>🎨 Preview</h1><div class="sub">Nieuwe ideeën · naast het dashboard</div></div>
+<div><a href="/" style="color:#38bdf8;text-decoration:none">← Terug</a></div></header>
+{HOUSE_SVG}
+{preview_week_strip(datetime.now().strftime("%Y-%m-%d"))}
+{preview_panel()}
+<div class="pv-panel"><div class="k">Aggregaat-uren (cumulatief)</div><div class="pv-big pv-count" id="cnt">0</div></div>
+<footer>Preview · alleen-lezen</footer>
+<script>
+(function(){{
+  var el=document.getElementById('cnt');
+  var target={tot_sec};
+  var cur=0;
+  function step(){{
+    cur += Math.max(1, Math.floor((target-cur)/12));
+    el.textContent = cur.toLocaleString('nl-NL');
+    if(cur<target) requestAnimationFrame(step);
+  }}
+  step();
+}})();
+</script></body></html>"""
+
+
 def dashboard():
     st = read_state()
     fields = st.get("fields", {})
@@ -1204,7 +1270,8 @@ def dashboard():
 <title>{st.get('device_name') or 'Omvormer'}</title><style>{CSS}</style></head><body>
 <div id="tip"></div>
 <header><div><h1>{st.get('device_name') or 'Omvormer'}</h1>
-<div class="sub">Meting: {when} · opgehaald: {fetched} UTC</div></div></header>
+<div class="sub">Meting: {when} · opgehaald: {fetched} UTC</div></div>
+<div><a href="/preview" style="color:#38bdf8;text-decoration:none;font-size:14px">🎨 Preview</a></div></header>
 {banner}
 <div class="grid" style="padding:12px 20px 0">{gen_cards}</div>
 {battery_bar(fields)}
@@ -1477,6 +1544,8 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         if u.path in ("/", "/index.html"):
             self._send(dashboard())
+        elif u.path == "/preview":
+            self._send(preview_dashboard(read_state()))
         elif u.path == "/chart":  # old bookmark: chart now lives on the dashboard
             self.send_response(302); self.send_header("Location", "/")
             self.end_headers()
