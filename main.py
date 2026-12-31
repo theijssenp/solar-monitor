@@ -878,7 +878,9 @@ CSS = """
  .card{background:#1e293b;border-radius:12px;padding:14px}
  .card.hl{background:#164e63}
  .k{color:#94a3b8;font-size:13px} .v{font-size:24px;font-weight:600;margin-top:6px}
- .ico{margin-right:6px;font-size:15px} .diesel{filter:saturate(.4) brightness(1.1)}
+ .ico{margin-right:6px;font-size:15px} .ico svg.dsel{vertical-align:-4px}
+ @keyframes dselv{0%,100%{transform:translateY(0)}50%{transform:translateY(1.2px)}}
+ .ico svg.dsel{animation:dselv 1.1s ease-in-out infinite}
  .u{font-size:14px;color:#94a3b8;font-weight:400}
  .warn{background:#7f1d1d;color:#fecaca;padding:10px 20px;font-size:14px}
  footer{color:#64748b;font-size:12px;padding:0 20px 24px}
@@ -995,7 +997,7 @@ def grid_bar(fields):
     return bar("Van het net", f"Binnen via net/aggregaat · schaal tot {GRID_MAX_W} W", f"{w} W",
                w / GRID_MAX_W * 100, RED,
                (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100),
-               icon="\U0001f6e2\ufe0f")
+               icon='<svg width="34" height="26" viewBox="0 0 34 26" class="dsel" role="img" aria-label="Aggregaat"><rect x="3" y="8" width="22" height="12" rx="1.5" fill="#ef4444" stroke="#7f1d1d" stroke-width="1"/><rect x="6" y="11" width="9" height="6" rx="0.8" fill="#0f172a" opacity="0.35"/><circle cx="8" cy="22.5" r="2.6" fill="#334155" stroke="#0f172a"/><circle cx="20" cy="22.5" r="2.6" fill="#334155" stroke="#0f172a"/><rect x="25" y="11.5" width="7" height="2.4" rx="1.2" fill="#94a3b8"/><circle cx="32.5" cy="12.7" r="1.6" fill="#64748b"/><rect x="10" y="4.5" width="5" height="3.5" rx="1" fill="#facc15" stroke="#7f1d1d" stroke-width="0.8"/></svg>')
 
 
 def day_bar(name, kwh, col, icon=""):
