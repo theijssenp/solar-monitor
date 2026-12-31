@@ -757,7 +757,7 @@ CSS = """
 
 GREEN, YELLOW, RED, BLUE = "#22c55e", "#facc15", "#ef4444", "#3b82f6"
 PV_MAX_W = 5000      # volle schaal per balk
-GRID_PCT_MAX_W = 11000
+LOAD_MAX_W = 11000
 GRID_MAX_W = 5000
 
 
@@ -811,19 +811,18 @@ def pv_bar(fields):
                w / PV_MAX_W * 100, BLUE)
 
 
-def grid_pct_bar(fields):
-    """Netverbruik (net/aggregaat: huis + accu's laden) als % van 11 kW:
-    groen t/m 30%, geel t/m 75%, dan rood."""
-    w = _watt(fields, "mainsPower")
+def load_bar(fields):
+    """Belasting (huisverbruik) als % van 11 kW: groen t/m 30%, geel t/m 75%, dan rood."""
+    w = _watt(fields, "outputActivePower")
     if w is None:
         return ""
-    pct = w / GRID_PCT_MAX_W * 100
-    return bar("Netverbruik", f"Netverbruik · {w} W van {GRID_PCT_MAX_W} W", f"{pct:.0f}%",
+    pct = w / LOAD_MAX_W * 100
+    return bar("Belasting", f"Belasting · {w} W van {LOAD_MAX_W} W", f"{pct:.0f}%",
                pct, usage_color(pct, 30, 75), (30, 75))
 
 
 def grid_bar(fields):
-    """Zelfde vermogen in watt: groen t/m 2500 W, geel t/m 4200 W, dan rood."""
+    """Vermogen via net/aggregaat (huis + accu's laden): groen t/m 2500 W, geel t/m 4200 W, dan rood."""
     w = _watt(fields, "mainsPower")
     if w is None:
         return ""
@@ -933,7 +932,7 @@ def dashboard():
 {banner}
 {battery_bar(fields)}
 {pv_bar(fields)}
-{grid_pct_bar(fields)}
+{load_bar(fields)}
 {grid_bar(fields)}
 <div class="grid">{''.join(cards)}</div>
 <h2>Grafiek</h2>
