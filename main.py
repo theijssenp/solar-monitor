@@ -122,6 +122,14 @@ LOG_KEYS = [
     ("bmsCellVMax", "Cel max (V)"),
     ("bmsPacks", "Accu packs"),
 ]
+# Dezelfde BMS-waarden per accu (bmsP1Soc ... bmsP4Alarm).
+PACKS = 4
+LOG_KEYS += [(f"bmsP{n}{k}", f"Accu {n} {label}")
+             for n in range(1, PACKS + 1)
+             for k, label in (("Soc", "(%)"), ("Voltage", "spanning (V)"),
+                              ("Current", "stroom (A)"), ("Temp", "temp (C)"),
+                              ("CellVMin", "cel min (V)"), ("CellVMax", "cel max (V)"),
+                              ("Alarm", "afwijkende statussen"))]
 LOG_KEY_NAMES = dict(LOG_KEYS)
 # Power keys (kW) that can be integrated into energy (kWh).
 POWER_KEYS = {"generationPower": "PV", "outputActivePower": "Verbruik",
@@ -461,7 +469,9 @@ def ingest_samples(samples):
                         except (ValueError, IndexError):
                             continue
             if not head:
-                head = [k for k, _ in LOG_KEYS]
+                # Zelfde kop als append_history: na middernacht is de Pi vaak eerst.
+                head = ["time_local", "epoch"] + _history_columns(
+                    read_state().get("fields") or {})
             for vals in new.values():
                 for k in vals:
                     if k not in head:
@@ -748,6 +758,11 @@ CSS = """
  .bat .fill{height:100%;border-radius:4px}
  .bat .cap{width:6px;height:16px;background:#64748b;border-radius:0 4px 4px 0}
  .bat .tick{position:absolute;top:0;bottom:0;width:1px;background:#94a3b880}
+ .packs{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;padding:12px 20px 20px}
+ .pack{background:#1e293b;border-radius:12px;padding:14px;font-size:14px}
+ .pack .bat{margin:0 0 12px;padding:0}
+ .pack .row{display:flex;justify-content:space-between;padding:2px 0}
+ .pack .row span{color:#94a3b8}
  .legend{display:flex;gap:16px;flex-wrap:wrap;padding:0 20px;font-size:14px}
  .legend label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
  .legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
@@ -829,6 +844,53 @@ def grid_bar(fields):
     return bar("Van het net", f"Binnen via net/aggregaat · schaal tot {GRID_MAX_W} W", f"{w} W",
                w / GRID_MAX_W * 100, usage_color(w, 2500, 4200),
                (2500 / GRID_MAX_W * 100, 4200 / GRID_MAX_W * 100))
+
+
+def pack_cards(st):
+    """De losse accu's, onderaan het dashboard; leeg zonder verse Pi-data.
+
+    Alleen velden uit de laatste push (local_keys) tellen mee, zodat een accu
+    die wegvalt niet met zijn oude waarden blijft staan.
+    """
+    fields = st.get("fields") or {}
+    fresh = set(st.get("local_keys") or [])
+
+    def val(n, key):
+        k = f"bmsP{n}{key}"
+        return (fields.get(k) or {}).get("value") if k in fresh else None
+
+    if all(val(n, "Soc") is None for n in range(1, PACKS + 1)):
+        return ""
+    cards = []
+    for n in range(1, PACKS + 1):
+        soc = val(n, "Soc")
+        if soc is None:
+            cards.append(f'<div class="pack"><b>Accu {n}</b>'
+                         f'<div style="color:{RED};margin-top:8px">Geen gegevens</div></div>')
+            continue
+        rows = []
+
+        def row(label, text, col=""):
+            style = f' style="color:{col}"' if col else ""
+            rows.append(f'<div class="row"><span>{label}</span><b{style}>{text}</b></div>')
+
+        volt, cur, temp = val(n, "Voltage"), val(n, "Current"), val(n, "Temp")
+        lo, hi, alarm = val(n, "CellVMin"), val(n, "CellVMax"), val(n, "Alarm")
+        if volt is not None:
+            row("Spanning", f"{volt:.2f} V")
+        if cur is not None:
+            row("Stroom", f"{cur:+.1f} A")
+        if temp is not None:
+            row("Temperatuur", f"{temp:.1f} °C")
+        if lo is not None and hi is not None:
+            row("Cel min / max", f"{lo:.3f} / {hi:.3f} V")
+        if alarm is not None:
+            row("Status", "Afwijkend" if alarm else "Normaal", RED if alarm else GREEN)
+        cards.append('<div class="pack">'
+                     + bar(f"Accu {n}", f"Accu {n}", f"{soc:g}%", soc, battery_color(soc),
+                           (30, 60), cap=True)
+                     + "".join(rows) + '</div>')
+    return f'<h2>Accu\'s apart</h2><div class="packs">{"".join(cards)}</div>'
 
 
 def dashboard():
@@ -956,6 +1018,7 @@ def dashboard():
  <label><input type="checkbox" id="cb_bmssoc" checked><i style="background:#a78bfa"></i>Accu % (rechts)</label>
 </div>
 <canvas id="c2" width="1000" height="320"></canvas>
+{pack_cards(st)}
 <details><summary>Alle waarden ({len(fields)})</summary><table>{rows}</table></details>
 <footer>Cloud opgehaald elke {POLL_SECONDS} s · pagina ververst bij stilstand · vermogen in kW · gegevens van Solar of Things · alleen-lezen{note}</footer>
 <script>

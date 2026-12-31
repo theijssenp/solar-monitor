@@ -115,6 +115,9 @@ def main_test():
         lines = [ln.rstrip("\r\n") for ln in f]
     check(len(lines) == 3, f"dag-CSV heeft header + 2 rijen ({len(lines)} regels)")
     head = lines[0].split(",")
+    check(head[:2] == ["time_local", "epoch"], f"kop begint met tijd: {head[:2]}")
+    check([p[1] for p in solar.data_json(day, "bmsSoc")["points"]] == [63.5, 64.0],
+          "grafiekdata leesbaar als de Pi het dagbestand aanmaakt")
     check("bmsSoc" in head and "onbekendeKey" not in head,
           "bmsSoc in de header, onbekende key genegeerd")
     epochs = [int(ln.split(",")[1]) for ln in lines[1:]]

@@ -196,7 +196,38 @@ def to_fields(packs: list[dict]) -> dict:
     if tmin:
         f["bmsTempMin"] = (min(tmin), "°C", "Accu temp min (BMS)")
     f["bmsPacks"] = (float(len(packs)), "", "Accu packs")
+    for p in packs:
+        f.update(_pack_fields(p))
     return f
+
+
+STATUS_COLS = ("Volt.St", "Curr.St", "Temp.St", "B.V.St", "B.T.St", "M.T.St")
+
+
+def _pack_fields(p: dict) -> dict:
+    """Velden per pack: bmsP<n>Soc, -Voltage, -Current, ... (n = Power-kolom).
+
+    bmsP<n>Alarm is het aantal statuskolommen dat niet "Normal" is (0 = goed).
+    """
+    n = _i(p, "Power")
+    if n is None:
+        return {}
+    out: dict[str, tuple[float, str, str]] = {}
+    soc = _pct(p, "Coulomb")
+    if soc is not None:
+        out[f"bmsP{n}Soc"] = (soc, "%", f"Accu {n} lading")
+    for col, key, unit, name in (
+            ("Volt", "Voltage", "V", "spanning"), ("Curr", "Current", "A", "stroom"),
+            ("Tempr", "Temp", "°C", "temperatuur"),
+            ("Vlow", "CellVMin", "V", "cel min"), ("Vhigh", "CellVMax", "V", "cel max")):
+        v = _i(p, col)
+        if v is not None:
+            out[f"bmsP{n}{key}"] = (v / 1000.0, unit, f"Accu {n} {name}")
+    states = [p[c] for c in STATUS_COLS if p.get(c) not in (None, "-")]
+    if states:
+        out[f"bmsP{n}Alarm"] = (float(sum(s != "Normal" for s in states)), "",
+                                f"Accu {n} afwijkende statussen")
+    return out
 
 
 def read(port: str, baud: int = 115200) -> tuple[list[dict], str]:

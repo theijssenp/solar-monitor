@@ -154,6 +154,14 @@ def main_test():
     check(abs(f["bmsTempMax"]["value"] - 22.1) < 1e-6,
           f"BMS temp max {f['bmsTempMax']['value']} C (22100 mC)")
 
+    check([f[f"bmsP{n}Soc"]["value"] for n in range(1, 5)] == [73.0, 74.0, 73.0, 73.0]
+          and abs(f["bmsP4Current"]["value"] + 12.76) < 1e-9
+          and all(f[f"bmsP{n}Alarm"]["value"] == 0 for n in range(1, 5))
+          and "bmsP5Soc" not in f, "4 packs apart, zonder alarm")
+    import pylon
+    alarm = pylon.to_fields([{"Power": "2", "Volt.St": "Normal", "B.T.St": "High"}])
+    check(alarm["bmsP2Alarm"][0] == 1.0, "afwijkende status telt")
+
     # --- queue + push -----------------------------------------------------
     db = os.path.join(TMP, "queue.db")
     conn = queue_db.connect(db)
@@ -184,6 +192,9 @@ def main_test():
 
     # --- dashboard rendert de nieuwe kaarten ------------------------------
     html = solar.dashboard()
+    check(all(f'aria-label="Accu {n}"' in html for n in range(1, 5))
+          and html.count(">Normaal<") == 4, "dashboard toont 4 losse accu's")
+    check(row["bmsP2Soc"] == "74", f"CSV: accu 2 {row['bmsP2Soc']} %")
     check("Accu % (BMS)" in html and "Accuspanning (BMS)" in html,
           "dashboard toont BMS-kaarten")
 
