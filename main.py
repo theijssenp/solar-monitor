@@ -1089,14 +1089,22 @@ def dashboard():
         cards.append(f'<div class="{cls}"><div class="k">Netto accustroom ({state})</div>'
                      f'<div class="v">{net:+g} <span class="u">A</span></div></div>')
     # Aggregaat-uurteller: vandaag + totaal (generator.json, zie gen_update).
+    # Zolang de aggregaat draait (of <=10 min na het stoppen) staan deze twee
+    # kaarten bovenaan de pagina (gen_cards), anders in "Actuele waarden".
     gg = _read_gen()
     today_sec = int((gg.get("per_day") or {}).get(today, 0))
     running_now = generator_running(fields)
+    stopped = int(time.time()) - int(gg.get("last_seen") or 0)
+    gen_visible = running_now or (gg.get("in_session") and stopped <= 600)
     dot = '<span style="color:#34d399">●</span> ' if running_now else ''
-    cards.append(f'<div class="card"><div class="k">🔌 {dot}Aggregaat vandaag</div>'
-                 f'<div class="v">{gen_hhmm(today_sec)}</div></div>')
-    cards.append(f'<div class="card"><div class="k">🔌 Totaal aggregaat</div>'
-                 f'<div class="v">{gen_hhmm(gen_total_seconds())}</div></div>')
+    gen_card_today = (f'<div class="card hl"><div class="k">🔌 {dot}Aggregaat vandaag</div>'
+                      f'<div class="v">{gen_hhmm(today_sec)}</div></div>')
+    gen_card_total = (f'<div class="card hl"><div class="k">🔌 Totaal aggregaat</div>'
+                      f'<div class="v">{gen_hhmm(gen_total_seconds())}</div></div>')
+    gen_cards = gen_card_today + gen_card_total if gen_visible else ""
+    if not gen_visible:
+        cards.append(gen_card_today.replace('card hl', 'card'))
+        cards.append(gen_card_total.replace('card hl', 'card'))
     accents = {"generationPower": "#fbbf24", "outputActivePower": "#f87171",
                "outputLoadPercent": "#fb923c", "mainsPower": "#34d399"}
     # Accu % en -spanning van de omvormer staan bewust niet in KNOWN: hij heeft
@@ -1149,6 +1157,7 @@ def dashboard():
 <header><div><h1>{st.get('device_name') or 'Omvormer'}</h1>
 <div class="sub">Meting: {when} · opgehaald: {fetched} UTC</div></div></header>
 {banner}
+<div class="grid" style="padding:12px 20px 0">{gen_cards}</div>
 {battery_bar(fields)}
 {pv_bar(fields)}
 {load_bar(fields)}
