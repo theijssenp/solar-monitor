@@ -740,11 +740,48 @@ CSS = """
  .ctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 20px}
  .ctl button{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:6px 12px;font-size:16px;cursor:pointer}
  .ctl button:disabled{opacity:.4;cursor:default}
+ .bat{margin:20px 20px 0;background:#1e293b;border-radius:12px;padding:14px}
+ .bat .top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+ .bat .pct{font-size:24px;font-weight:600}
+ .bat .body{display:flex;align-items:center}
+ .bat .shell{position:relative;flex:1;height:34px;border:2px solid #64748b;border-radius:8px;padding:3px;background:#0f172a}
+ .bat .fill{height:100%;border-radius:4px}
+ .bat .cap{width:6px;height:16px;background:#64748b;border-radius:0 4px 4px 0}
+ .bat .tick{position:absolute;top:0;bottom:0;width:1px;background:#94a3b880}
  .legend{display:flex;gap:16px;flex-wrap:wrap;padding:0 20px;font-size:14px}
  .legend label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
  .legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
  .legend input{padding:0}
 """
+
+
+def battery_color(soc):
+    """Groen vanaf 60%, geel tussen 30 en 60%, rood op 30% en lager."""
+    if soc >= 60:
+        return "#22c55e"
+    if soc > 30:
+        return "#facc15"
+    return "#ef4444"
+
+
+def battery_bar(fields):
+    """Accubalk op basis van de BMS-SOC; leeg als de Pi geen verse data levert."""
+    soc = (fields.get("bmsSoc") or {}).get("value")
+    if soc is None:
+        return ""
+    soc = max(0.0, min(100.0, float(soc)))
+    col = battery_color(soc)
+    cur = (fields.get("bmsCurrent") or {}).get("value")
+    state = ""
+    if cur is not None:
+        state = " · laden" if cur > 0.05 else " · ontladen" if cur < -0.05 else " · rust"
+    return (f'<div class="bat"><div class="top"><span class="k">Accu{state}</span>'
+            f'<span class="pct" style="color:{col}">{soc:g}%</span></div>'
+            f'<div class="body"><div class="shell" role="meter" aria-label="Accu" '
+            f'aria-valuemin="0" aria-valuemax="100" aria-valuenow="{soc:g}">'
+            f'<div class="fill" style="width:{soc:g}%;background:{col}"></div>'
+            f'<i class="tick" style="left:30%"></i><i class="tick" style="left:60%"></i>'
+            f'</div><div class="cap"></div></div></div>')
 
 
 def dashboard():
@@ -846,6 +883,7 @@ def dashboard():
 <header><div><h1>{st.get('device_name') or 'Omvormer'}</h1>
 <div class="sub">Meting: {when} · opgehaald: {fetched} UTC</div></div></header>
 {banner}
+{battery_bar(fields)}
 <div class="grid">{''.join(cards)}</div>
 <h2>Grafiek</h2>
 <div class="ctl">
