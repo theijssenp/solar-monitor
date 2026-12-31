@@ -124,6 +124,7 @@ LOG_KEYS = [
 ]
 # Dezelfde BMS-waarden per accu (bmsP1Soc ... bmsP4Alarm).
 PACKS = 4
+PACK_KWH = 4.8   # Pylontech US5000C: nominale inhoud per accu
 LOG_KEYS += [(f"bmsP{n}{k}", f"Accu {n} {label}")
              for n in range(1, PACKS + 1)
              for k, label in (("Soc", "(%)"), ("Voltage", "spanning (V)"),
@@ -814,7 +815,10 @@ def battery_bar(fields):
     state = ""
     if cur is not None:
         state = " · laden" if cur > 0.05 else " · ontladen" if cur < -0.05 else " · rust"
-    return bar("Accu", f"Accu{state}", f"{soc:g}%", soc, battery_color(soc), (30, 60), cap=True)
+    # Resterende energie uit lading x nominale inhoud van de aanwezige accu's.
+    total = ((fields.get("bmsPacks") or {}).get("value") or PACKS) * PACK_KWH
+    label = f"Accu{state} · nog {soc / 100 * total:.1f} van {total:.1f} kWh"
+    return bar("Accu", label, f"{soc:g}%", soc, battery_color(soc), (30, 60), cap=True)
 
 
 def pv_bar(fields):
