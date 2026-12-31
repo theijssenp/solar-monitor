@@ -878,7 +878,11 @@ CSS = """
  .card{background:#1e293b;border-radius:12px;padding:14px}
  .card.hl{background:#164e63}
  .k{color:#94a3b8;font-size:13px} .v{font-size:24px;font-weight:600;margin-top:6px}
- .ico{margin-right:6px;font-size:15px} .ico svg.dsel{vertical-align:-4px}
+ .ico{margin-right:6px;font-size:15px} .ico svg.pvico{vertical-align:-3px}
+ .panel{display:flex;gap:2px;background:#0c4a6e;border:1px solid #38bdf8;border-radius:5px;padding:3px;margin-top:6px}
+ .panel i{flex:1;height:14px;border-radius:1.5px;background:#1e293b}
+ .panel .cell-half{background:linear-gradient(90deg,#fbbf24 50%,#1e293b 50%)}
+ .panel .cell-on{background:#fbbf24;box-shadow:0 0 6px #fbbf2466} .ico svg.dsel{vertical-align:-4px}
  @keyframes dselv{0%,100%{transform:translateY(0)}50%{transform:translateY(1.2px)}}
  .ico svg.dsel{animation:dselv 1.1s ease-in-out infinite}
  .u{font-size:14px;color:#94a3b8;font-weight:400}
@@ -932,14 +936,28 @@ def usage_color(value, green_to, yellow_to):
     return GREEN if value <= green_to else YELLOW if value <= yellow_to else RED
 
 
-def bar(name, label, text, pct, col, ticks=(), cap=False, icon=""):
+def bar(name, label, text, pct, col, ticks=(), cap=False, icon="", panel=False):
     """Eén horizontale balk; pct (0-100) is de vulling, ticks zijn grenzen in %.
 
     `icon` is een optioneel pictogram (emoji) vóór de label-tekst.
     """
     pct = max(0.0, min(100.0, pct))
-    marks = "".join(f'<i class="tick" style="left:{t:g}%"></i>' for t in ticks)
     icon_html = f'<span class="ico">{icon}</span>' if icon else ""
+    if panel:
+        # Zonnepaneel: kader met celraster; cellen lichten op tot pct%.
+        n_cells = 10
+        lit = int(round(pct / 100 * n_cells))
+        partial = (pct / 100 * n_cells) - lit
+        cells = ""
+        for c in range(n_cells):
+            cls = "cell-on" if c < lit else ("cell-half" if c == lit and partial > 0.35 else "cell-off")
+            cells += f'<i class="{cls}"></i>'
+        return (f'<div class="bat"><div class="top"><span class="k">{icon_html}{label}</span>'
+                f'<span class="pct" style="color:{col}">{text}</span></div>'
+                f'<div class="panel" role="meter" aria-label="{name}" '
+                f'aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct:.4g}" '
+                f'aria-valuetext="{text}">{cells}</div></div>')
+    marks = "".join(f'<i class="tick" style="left:{t:g}%"></i>' for t in ticks)
     return (f'<div class="bat"><div class="top"><span class="k">{icon_html}{label}</span>'
             f'<span class="pct" style="color:{col}">{text}</span></div>'
             f'<div class="body"><div class="shell" role="meter" aria-label="{name}" '
@@ -976,7 +994,7 @@ def pv_bar(fields):
     if w is None:
         return ""
     return bar("PV-vermogen", f"PV nu · schaal tot {PV_MAX_W} W", f"{w} W",
-               w / PV_MAX_W * 100, BLUE, icon="\u2600\ufe0f")
+               w / PV_MAX_W * 100, BLUE, icon='<svg width="26" height="18" viewBox="0 0 26 18" class="pvico" role="img" aria-label="Zon"><rect x="1" y="2" width="24" height="14" rx="1" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1"/><line x1="9" y1="2" x2="9" y2="16" stroke="#38bdf8" stroke-width="0.7"/><line x1="17" y1="2" x2="17" y2="16" stroke="#38bdf8" stroke-width="0.7"/><line x1="1" y1="9" x2="25" y2="9" stroke="#38bdf8" stroke-width="0.7"/><circle cx="13" cy="9" r="3.4" fill="#fbbf24"/></svg>', panel=True)
 
 
 def load_bar(fields):
@@ -1019,12 +1037,12 @@ def consumption_avg_7d(today):
     return sum(days) / len(days), len(days)
 
 
-def day_bar(name, kwh, col, icon=""):
+def day_bar(name, kwh, col, icon="", panel=False):
     """Dagtotaal in kWh."""
     if kwh is None:
         return ""
     return bar(name, f"{name} · schaal tot {DAY_MAX_KWH} kWh", f"{kwh:.1f} kWh",
-               kwh / DAY_MAX_KWH * 100, col, icon=icon)
+               kwh / DAY_MAX_KWH * 100, col, icon=icon, panel=panel)
 
 
 def pack_cards(st):
@@ -1086,7 +1104,7 @@ def dashboard():
     if pv_day is None:
         pv_day = fields.get("pvGeneratedEnergyOfDay", {}).get("value")
     _avg7, _n7 = consumption_avg_7d(today)
-    day_bars = (day_bar("PV vandaag", pv_day, BLUE, icon="\u2600\ufe0f")
+    day_bars = (day_bar("PV vandaag", pv_day, BLUE, icon='<svg width="26" height="18" viewBox="0 0 26 18" class="pvico" role="img" aria-label="Zon"><rect x="1" y="2" width="24" height="14" rx="1" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1"/><line x1="9" y1="2" x2="9" y2="16" stroke="#38bdf8" stroke-width="0.7"/><line x1="17" y1="2" x2="17" y2="16" stroke="#38bdf8" stroke-width="0.7"/><line x1="1" y1="9" x2="25" y2="9" stroke="#38bdf8" stroke-width="0.7"/><circle cx="13" cy="9" r="3.4" fill="#fbbf24"/></svg>', panel=True)
                 + day_bar("Gem. verbruik 7 dgn (geschat)", _avg7, ORANGE, icon="\U0001f50c"))
     if "mainsPower" in en and en["mainsPower"] > 0.05:
         cards.append(f'<div class="card hl"><div class="k">Van net vandaag (geschat)</div>'
